@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Sign in · Argon Unity Project</title>
 <script>
+// Keep the address exactly as the email link opened it: Supabase reads and
+// clears the #token part on load, and the page needs to know it was a reset link.
+window.__ARGON_LANDING_URL = window.location.href;
 (function(){
   try{
     var stored = localStorage.getItem('argon:theme');

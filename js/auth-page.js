@@ -6,6 +6,33 @@
 
 const authPanel = document.getElementById('auth-panel');
 let isRecovery = false;
+let changeShown = false;   // the "set new password" form is on screen
+
+// What the email link carried: "#...type=recovery" for a reset link, or
+// "error_code=otp_expired" etc. when the link was already used / too old.
+function readAuthLink(href){
+  const out = { recovery: false, error: '' };
+  try{
+    const u = new URL(href);
+    const params = new URLSearchParams(u.hash.replace(/^#/, ''));
+    u.searchParams.forEach((v, k) => { if(!params.has(k)) params.set(k, v); });
+    out.recovery = params.get('type') === 'recovery';
+    const code = params.get('error_code') || params.get('error');
+    if(code){
+      out.error = /expired|otp/i.test(code + ' ' + (params.get('error_description') || ''))
+        ? 'This reset link has expired or was already used. Enter your email to get a new one.'
+        : (params.get('error_description') || 'This link is not valid').replace(/\+/g, ' ').replace(/\.?\s*$/, '.') + ' Request a new reset link below.';
+    }
+  }catch(e){}
+  return out;
+}
+const AUTH_LINK = readAuthLink(window.__ARGON_LANDING_URL || window.location.href);
+// drop the one-time tokens from the address bar once we've read them
+function cleanAuthUrl(){
+  if(window.location.hash || window.location.search){
+    try{ history.replaceState(null, '', window.location.pathname); }catch(e){}
+  }
+}
 
 function showLoginError(msg){
   const box = document.getElementById('login-error');
@@ -38,6 +65,7 @@ function setBusy(btnId, busy, busyText, normalText){
 // ---------------- sign-in panel ----------------
 const KEY_REMEMBER = 'argon:rememberEmail';
 function renderSignIn(){
+  changeShown = false;
   clearLoginError();
   authPanel.innerHTML = `
     <div class="field" id="field-email">
@@ -149,7 +177,8 @@ function renderBootstrap(){
 }
 
 // ---------------- forgot password ----------------
-function renderForgot(){
+function renderForgot(prefillEmail){
+  changeShown = false;
   clearLoginError();
   authPanel.innerHTML = `
     <p class="login-note">Enter your account email — if password reset emails are configured in Supabase, you'll receive a reset link. Otherwise ask your admin to help.</p>
@@ -161,7 +190,8 @@ function renderForgot(){
     <button class="btn btn-primary btn-block" id="btn-forgot">Send Reset Link</button>
     <p class="login-foot"><button type="button" class="login-link" id="lnk-back2">Back to sign in</button></p>
   `;
-  document.getElementById('lnk-back2').addEventListener('click', renderSignIn);
+  if(typeof prefillEmail === 'string') document.getElementById('fp-email').value = prefillEmail;
+  document.getElementById('lnk-back2').addEventListener('click', ()=>renderSignIn());
   document.getElementById('btn-forgot').addEventListener('click', async ()=>{
     const email = document.getElementById('fp-email').value.trim();
     if(!isValidEmail(email)){ setFieldError('field-femail', 'Enter a valid email address.'); return; }
@@ -181,6 +211,8 @@ function renderForgot(){
 
 // ---------------- forced password change ----------------
 function renderChangePassword(profile){
+  if(changeShown) return;   // already on screen — don't wipe what the user is typing
+  changeShown = true;
   clearLoginError();
   authPanel.innerHTML = `
     <div class="inline-note warn">${ICONS.key}<span>${isRecovery
@@ -265,7 +297,16 @@ async function afterAuth(){
     showLoginError('Supabase is not configured. Open js/config.js and paste your project URL and anon key.');
     return;
   }
-  // supabase-js emits PASSWORD_RECOVERY when the user lands from a reset link
+  // Reset link that is expired / already used: say so and offer a new one.
+  if(AUTH_LINK.error){
+    cleanAuthUrl();
+    renderForgot();
+    showLoginError(AUTH_LINK.error);
+    return;
+  }
+  // Reset link: decide now, before any session check could send the user into the app.
+  if(AUTH_LINK.recovery) isRecovery = true;
+  // supabase-js also emits PASSWORD_RECOVERY when the user lands from a reset link
   sb.auth.onAuthStateChange((event)=>{
     if(event === 'PASSWORD_RECOVERY'){
       isRecovery = true;
@@ -274,6 +315,12 @@ async function afterAuth(){
   });
   try{
     const session = await apiGetSession();
+    if(isRecovery) cleanAuthUrl();
+    if(isRecovery && !session){
+      renderForgot();
+      showLoginError('This reset link has expired or was already used. Enter your email to get a new one.');
+      return;
+    }
     if(session){
       await afterAuth();
       return;

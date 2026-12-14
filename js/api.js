@@ -86,7 +86,12 @@ async function apiCreateAuthAccount(email, password){
 }
 async function apiSendPasswordReset(email){
   requireSb();
-  const redirectTo = window.location.origin + window.location.pathname.replace(/[^/]*$/, '') + 'index.html';
+  // Local testing keeps links on this machine; everywhere else they go to the live site.
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname);
+  const base = local || typeof SITE_URL === 'undefined' || !SITE_URL
+    ? window.location.origin + window.location.pathname.replace(/[^/]*$/, '')
+    : SITE_URL.replace(/\/?$/, '/');
+  const redirectTo = base + 'index.html';
   const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo });
   if(error) throw error;
 }

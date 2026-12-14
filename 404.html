@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Redirecting · Argon</title>
+<script>
+// GitHub Pages serves this for any missing page of the site. Send the visitor
+// to the sign-in page and keep the ?query and #hash, so a password-reset link
+// that points at a wrong path still opens the "set new password" form.
+(function(){
+  var base = location.pathname.split('/').filter(Boolean)[0];
+  var root = location.hostname.endsWith('github.io') && base ? '/' + base + '/' : '/';
+  location.replace(root + 'index.html' + location.search + location.hash);
+})();
+</script>
+</head>
+<body style="font-family:system-ui,sans-serif;padding:40px;text-align:center;color:#555;">
+  Redirecting to the sign-in page… <a href="./index.html">Continue</a>
+</body>
+</html>
