@@ -17,7 +17,8 @@ function rowToProject(row){
     id: row.id, name: row.name, developerId: row.developer_id, createdAt: row.created_at,
     startDate: row.start_date || null, endDate: row.end_date || null, remarks: row.remarks || '',
     status: row.status || 'in_progress', leadId: row.lead_id || null,
-    holidays: Math.max(0, parseInt(row.holidays, 10) || 0)
+    holidays: Math.max(0, parseInt(row.holidays, 10) || 0),
+    approved: row.approved !== false, createdBy: row.created_by || null
   };
 }
 function rowToDeveloper(row){
@@ -153,12 +154,12 @@ async function apiLoadProjects(){
   if(error) throw error;
   return data.map(rowToProject);
 }
-// projects.holidays is added by supabase-project-holidays.sql. Until that runs,
+// projects.holidays is added by supabase-project-approval.sql. Until that runs,
 // saves still work (holidays is dropped) unless a non-zero holiday count was entered.
 function isMissingHolidaysColumn(err){
   return !!err && (err.code === 'PGRST204' || err.code === '42703') && /holidays/i.test(err.message || '');
 }
-const HOLIDAYS_SQL_HINT = 'Holidays column missing — run supabase-project-holidays.sql in the Supabase SQL editor.';
+const HOLIDAYS_SQL_HINT = 'Holidays column missing — run supabase-project-approval.sql in the Supabase SQL editor.';
 async function withHolidaysFallback(row, run){
   let res = await run(row);
   if(res.error && 'holidays' in row && isMissingHolidaysColumn(res.error)){
@@ -178,6 +179,16 @@ async function apiInsertProject(p){
   }, row => sb.from('projects').insert(row).select().single());
   return rowToProject(data);
 }
+// A request from a leader / developer. The database fills in everything else
+// (who asked, pending state); the real ID is created when an admin approves.
+async function apiRequestProject({ name, startDate }){
+  const { data, error } = await sb.from('projects').insert({ name, start_date: startDate }).select().single();
+  if(error && (error.code === '42501' || error.code === '23502'))
+    throw new Error('project requests are not switched on yet. Ask your admin to run supabase-project-approval.sql in Supabase.');
+  if(error) throw error;
+  return rowToProject(data);
+}
+// Returns the saved row — approving a request changes its ID.
 async function apiUpdateProject(id, fields){
   const patch = {};
   if('name' in fields) patch.name = fields.name;
@@ -188,7 +199,11 @@ async function apiUpdateProject(id, fields){
   if('status' in fields) patch.status = fields.status;
   if('leadId' in fields) patch.lead_id = fields.leadId;
   if('holidays' in fields) patch.holidays = Math.max(0, parseInt(fields.holidays, 10) || 0);
-  await withHolidaysFallback(patch, row => sb.from('projects').update(row).eq('id', id));
+  if('approved' in fields) patch.approved = fields.approved === true;
+  const rows = await withHolidaysFallback(patch, row => sb.from('projects').update(row).eq('id', id).select());
+  // the database silently skips rows you may not change — don't report that as saved
+  if(!rows || !rows.length) throw new Error('it was changed or removed meanwhile. Reload the page to see its latest state.');
+  return rowToProject(rows[0]);
 }
 async function apiDeleteProject(id){
   const { error } = await sb.from('projects').delete().eq('id', id);

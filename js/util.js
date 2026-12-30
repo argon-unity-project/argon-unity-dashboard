@@ -205,6 +205,12 @@ function statusLabel(s){
 function statusChip(s){
   return `<span class="proj-status ${escapeHtml(s)}"><span class="dot"></span>${escapeHtml(statusLabel(s))}</span>`;
 }
+// Not a real status: shown instead of one until an admin approves the project.
+const PENDING_FILTER = 'pending_approval';
+function approvalChip(){
+  return '<span class="proj-status pending-approval" title="Waiting for an admin to approve"><span class="dot"></span>Approval required</span>';
+}
+function projectChip(p){ return p.approved ? statusChip(p.status) : approvalChip(); }
 function roleBadge(role){
   const icon = role === 'admin' ? ICONS.shield : role === 'leader' ? ICONS.star : ICONS.user;
   return `<span class="role-badge ${escapeHtml(role)}">${icon}${escapeHtml(ROLE_LABELS[role] || role)}</span>`;

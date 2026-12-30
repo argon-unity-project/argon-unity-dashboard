@@ -6,18 +6,21 @@ const App = {
   me: null,          // signed-in user's roster row
   developers: [],
   projects: [],
+  loadedAt: 0,       // when projects were last fetched
   section: null,
   get isAdmin(){ return this.me && this.me.role === 'admin'; },
   get isLeader(){ return this.me && this.me.role === 'leader'; },
   // admins & leaders see every project and the team
-  get canReview(){ return this.isAdmin || this.isLeader; }
+  get canReview(){ return this.isAdmin || this.isLeader; },
+  get pendingProjects(){ return this.projects.filter(p => !p.approved); }
 };
 
 function getDeveloper(id){ return App.developers.find(d => d.id === id) || null; }
 function getProject(id){ return App.projects.find(p => p.id === id) || null; }
 function projectCountFor(devId){ return App.projects.filter(p => p.developerId === devId).length; }
+// requests can only be changed by an admin
 function canEditProject(p){
-  return App.isAdmin || (App.isLeader && p.leadId === App.me.id);
+  return App.isAdmin || (App.isLeader && p.approved && p.leadId === App.me.id);
 }
 function devAvatar(dev, cls){
   const inactive = dev && dev.active === false;
@@ -34,9 +37,11 @@ const SECTIONS = [
 
 function renderNav(){
   const nav = document.getElementById('nav');
+  const waiting = App.isAdmin ? App.pendingProjects.length : 0;
   nav.innerHTML = SECTIONS.filter(s => s.show()).map(s => `
     <button class="nav-item${App.section === s.key ? ' active' : ''}" data-section="${s.key}">
       ${ICONS[s.icon]}<span class="nav-label">${s.label}</span>
+      ${s.key === 'projects' && waiting ? `<span class="nav-flag" title="${waiting} waiting for your approval">${waiting}</span>` : ''}
     </button>`).join('')
     + `<button class="nav-item" id="nav-logout">${ICONS.logout}<span class="nav-label">Sign Out</span></button>`;
   nav.querySelectorAll('[data-section]').forEach(b => b.addEventListener('click', () => go(b.dataset.section)));
@@ -68,15 +73,26 @@ function go(section){
   main.innerHTML = '<div class="loading-wrap"><div class="spinner"></div></div>';
   DP.close();
   const view = Views[section];
-  if(view) view.render(main).catch(err => {
+  if(!view) return;
+  // others add and approve projects too, so pick up their changes on the way in
+  const stale = (section === 'overview' || section === 'projects') && Date.now() - App.loadedAt > 5000;
+  const ready = stale ? refreshProjects().catch(()=>{ /* offline: show what we have */ }) : Promise.resolve();
+  ready.then(()=>{
+    if(App.section !== section) return; // moved on while loading
+    if(stale) renderNav();
+    return view.render(main);
+  }).catch(err => {
     main.innerHTML = `<div class="panel"><div class="panel-body"><div class="inline-note danger">${ICONS.warn}<span>${escapeHtml(err.message || 'Something went wrong.')}</span></div></div></div>`;
   });
 }
 
+async function refreshProjects(){
+  App.projects = await apiLoadProjects();
+  App.loadedAt = Date.now();
+}
 async function refreshCore(){
-  const [devs, projects] = await Promise.all([apiLoadDevelopers(), apiLoadProjects()]);
+  const [devs] = await Promise.all([apiLoadDevelopers(), refreshProjects()]);
   App.developers = devs;
-  App.projects = projects;
 }
 
 // ---------- boot ----------

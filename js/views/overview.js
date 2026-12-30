@@ -14,7 +14,10 @@ Views.overview = {
     const me = App.me;
     const hour = new Date().getHours();
     const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-    const projects = Views.projects.visible();
+    // projects waiting for approval don't count until an admin approves them
+    const visible = Views.projects.visible();
+    const projects = visible.filter(p => p.approved);
+    const waiting = visible.length - projects.length;
     const active = projects.filter(p => OV_ACTIVE.includes(p.status));
 
     main.innerHTML = `
@@ -25,6 +28,9 @@ Views.overview = {
             <p class="sub">${formatDateLong(todayIso())}</p>
           </div>
           <div class="ov-counts">
+            ${waiting ? `<button type="button" class="ov-count wait" data-go="${PENDING_FILTER}">
+              <b>${waiting}</b><span>Approval required</span>
+            </button>` : ''}
             <button type="button" class="ov-count" data-go="">
               <b>${projects.length}</b><span>Total projects</span>
             </button>

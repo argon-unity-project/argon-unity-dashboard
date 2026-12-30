@@ -27,7 +27,7 @@ Views.projects = {
   },
 
   async render(main){
-    const vis = this.visible();
+    const vis = this.visible().filter(p => p.approved); // requests are not in the catalog yet
     main.innerHTML = `
       <div class="fill-page">
       <div class="main-head">
@@ -35,7 +35,7 @@ Views.projects = {
           ? `${vis.length} game${vis.length===1?'':'s'} in the catalog`
           : `${vis.length} project${vis.length===1?'':'s'} assigned to you`}</p></div>
         <div class="head-actions">
-          ${App.isAdmin ? `<button class="btn btn-primary" id="pj-add">${ICONS.plus}Add Project</button>` : ''}
+          <button class="btn btn-primary" id="pj-add">${ICONS.plus}${App.isAdmin ? 'Add Project' : 'Request Project'}</button>
         </div>
       </div>
       <div class="toolbar">
@@ -49,6 +49,7 @@ Views.projects = {
           <label class="toolbar-label" for="pj-status">Status</label>
           <select id="pj-status" class="filter-select">
             <option value="">All statuses</option>
+            <option value="${PENDING_FILTER}" ${this.statusFilter===PENDING_FILTER?'selected':''}>Approval required</option>
             ${PROJECT_STATUSES.map(([k,l])=>`<option value="${k}" ${this.statusFilter===k?'selected':''}>${l}</option>`).join('')}
           </select>
         </div>
@@ -56,7 +57,7 @@ Views.projects = {
       <div class="table-card" id="pj-table"></div>
       </div>
     `;
-    if(App.isAdmin) document.getElementById('pj-add').addEventListener('click', ()=>this.openModal(null));
+    document.getElementById('pj-add').addEventListener('click', ()=>App.isAdmin ? this.openModal(null) : this.openRequest());
     document.getElementById('pj-search').addEventListener('input', debounce(e=>{ this.search = e.target.value; this.renderTable(); }, 150));
     document.getElementById('pj-status').addEventListener('change', e=>{ this.statusFilter = e.target.value; this.renderTable(); });
     this.renderTable();
@@ -68,15 +69,19 @@ Views.projects = {
     if(q){
       list = list.filter(p => {
         const dev = getDeveloper(p.developerId);
-        return p.id.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)
+        return (p.approved && p.id.toLowerCase().includes(q)) || p.name.toLowerCase().includes(q)
           || (dev && dev.name.toLowerCase().includes(q));
       });
     }
-    if(this.statusFilter) list = list.filter(p => p.status === this.statusFilter);
+    if(this.statusFilter === PENDING_FILTER) list = list.filter(p => !p.approved);
+    else if(this.statusFilter) list = list.filter(p => p.approved && p.status === this.statusFilter);
     const dir = this.sort.endsWith('desc') ? -1 : 1;
     const key = this.sort.split('-')[0];
     const daysOf = p => { const d = projectDays(p); return d ? d.days : -1; };
     list.sort((a,b)=>{
+      // requests have no ID yet: treat them as the newest
+      if(key==='id' && a.approved !== b.approved) return (a.approved ? -1 : 1) * dir;
+      if(key==='id' && !a.approved) return String(a.createdAt).localeCompare(String(b.createdAt)) * dir;
       if(key==='id') return a.id.localeCompare(b.id, undefined, {numeric:true}) * dir;
       if(key==='name') return a.name.localeCompare(b.name) * dir;
       if(key==='days') return (daysOf(a) - daysOf(b)) * dir;
@@ -97,34 +102,36 @@ Views.projects = {
       card.innerHTML = `<div class="empty-state">${ICONS.empty}<p>${App.canReview ? 'No projects match.' : (this.search || this.statusFilter ? 'No projects match.' : 'No projects assigned to you yet.')}</p></div>`;
       return;
     }
+    // (a request is rejected from its details, so its row has no delete button)
     const showDevCol = App.canReview; // a developer's list is all their own — the column is noise
     card.innerHTML = `
       <div class="table-scroll"><table>
         <thead><tr>
           <th class="sortable" data-sort="id" style="width:126px;">ID${this.arrow('id')}</th>
           <th class="sortable" data-sort="name">Game${this.arrow('name')}</th>
-          <th style="width:128px;">Status</th>
-          ${showDevCol ? '<th style="width:150px;">Developer</th>' : ''}
-          <th style="width:100px;">Start</th>
-          <th style="width:100px;">End</th>
-          <th class="sortable" data-sort="days" style="width:120px;">Days${this.arrow('days')}</th>
+          <th style="width:${list.some(p=>!p.approved) ? 172 : 128}px;">Status</th>
+          ${showDevCol ? '<th style="width:140px;">Developer</th>' : ''}
+          <th style="width:92px;">Start</th>
+          <th style="width:92px;">End</th>
+          <th class="sortable" data-sort="days" style="width:100px;">Days${this.arrow('days')}</th>
           <th style="width:110px;"></th>
         </tr></thead>
         <tbody>
           ${list.map(p=>{
             const dev = getDeveloper(p.developerId);
             return `<tr data-id="${p.id}">
-              <td><span class="id-badge">${p.id}</span></td>
+              <td>${p.approved ? `<span class="id-badge">${p.id}</span>` : '<span class="muted" title="The ID is created on approval">—</span>'}</td>
               <td><span class="game-name" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span></td>
-              <td>${statusChip(p.status)}</td>
+              <td>${projectChip(p)}</td>
               ${showDevCol ? `<td class="dev-cell ${dev?'':'unassigned'}">${dev ? `<span class="dev-name-wrap">${devAvatar(dev)}<span class="truncate">${escapeHtml(dev.name)}</span></span>` : 'Unassigned'}</td>` : ''}
               <td class="date-cell">${p.startDate ? formatDateShort(p.startDate) : '—'}</td>
               <td class="date-cell">${p.endDate ? formatDateShort(p.endDate) : '—'}</td>
               <td>${daysChip(p)}</td>
               <td><div class="actions-cell">
+                ${App.isAdmin && !p.approved ? `<button class="icon-btn success" data-action="approve" title="Approve">${ICONS.check}</button>` : ''}
                 <button class="icon-btn accent" data-action="view" title="View details">${ICONS.view}</button>
                 ${canEditProject(p) ? `<button class="icon-btn" data-action="edit" title="Edit">${ICONS.edit}</button>` : ''}
-                ${App.isAdmin ? `<button class="icon-btn danger" data-action="del" title="Delete">${ICONS.trash}</button>` : ''}
+                ${App.isAdmin && p.approved ? `<button class="icon-btn danger" data-action="del" title="Delete">${ICONS.trash}</button>` : ''}
               </div></td>
             </tr>`;
           }).join('')}
@@ -142,6 +149,7 @@ Views.projects = {
       tr.querySelectorAll('[data-action]').forEach(btn=>btn.addEventListener('click', (e)=>{
         e.stopPropagation();
         const a = btn.dataset.action;
+        if(a==='approve') this.approve(id, btn);
         if(a==='view') this.openDetail(id);
         if(a==='edit') this.openModal(id);
         if(a==='del') this.confirmDelete(id);
@@ -154,6 +162,7 @@ Views.projects = {
     if(!p) return;
     const dev = getDeveloper(p.developerId);
     const lead = getDeveloper(p.leadId);
+    const adder = getDeveloper(p.createdBy);
     const pd = projectDays(p);
     const daysSub = pd ? `Mon–Sat${p.holidays ? ` · −${p.holidays} holiday${p.holidays===1?'':'s'}` : ''}${pd.running ? ' · so far' : ''}` : '';
     const html = `
@@ -163,11 +172,11 @@ Views.projects = {
           <div class="detail-hero-text">
             <h2>${escapeHtml(p.name)}</h2>
             <div class="hero-sub">
-              <span class="id-copy-wrap">
+              ${p.approved ? `<span class="id-copy-wrap">
                 <span class="id-badge">${p.id}</span>
                 <button type="button" class="copy-btn" data-copy="${p.id}" title="Copy Project ID">${ICONS.copy}</button>
-              </span>
-              ${statusChip(p.status)}
+              </span>` : ''}
+              ${projectChip(p)}
               ${daysChip(p)}
             </div>
           </div>
@@ -175,6 +184,8 @@ Views.projects = {
         <button class="modal-close" aria-label="Close">${ICONS.x}</button>
       </div>
       <div class="modal-body">
+        ${p.approved ? '' : `<div class="inline-note warn" style="margin-bottom:14px;">${ICONS.clock}<span>${adder ? `Requested by <b>${escapeHtml(adder.name)}</b>. ` : ''}${App.isAdmin
+          ? 'Its project ID is created when you approve.' : 'Waiting for an admin to approve it. The project ID is created then.'}</span></div>`}
         <div class="detail-grid">
           ${detailCard({ icon: ICONS.user, label: 'Developer', value: dev ? dev.name : '', emptyText: 'Unassigned' })}
           ${detailCard({ icon: ICONS.star, label: 'Team Leader', tone: 'amber', value: lead ? lead.name : '', emptyText: 'Not set' })}
@@ -191,13 +202,19 @@ Views.projects = {
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="detail-close">Close</button>
-        ${canEditProject(p) ? `<button class="btn btn-primary" id="detail-edit">${ICONS.edit}Edit Project</button>` : ''}
+        ${App.isAdmin && !p.approved ? '<button class="btn btn-danger" id="detail-reject">Reject</button>' : ''}
+        ${canEditProject(p) ? `<button class="btn ${App.isAdmin && !p.approved ? 'btn-secondary' : 'btn-primary'}" id="detail-edit">${ICONS.edit}Edit Project</button>` : ''}
+        ${App.isAdmin && !p.approved ? `<button class="btn btn-primary" id="detail-approve">${ICONS.check}Approve</button>` : ''}
       </div>
     `;
     openModalShell(html, { wide: true });
     document.getElementById('detail-close').addEventListener('click', closeModal);
     const editBtn = document.getElementById('detail-edit');
     if(editBtn) editBtn.addEventListener('click', ()=>{ closeModal(); this.openModal(p.id); });
+    const okBtn = document.getElementById('detail-approve');
+    if(okBtn) okBtn.addEventListener('click', ()=>this.approve(p.id, okBtn));
+    const noBtn = document.getElementById('detail-reject');
+    if(noBtn) noBtn.addEventListener('click', ()=>{ closeModal(); this.confirmDelete(p.id); });
   },
 
   openModal(projectId){
@@ -215,7 +232,7 @@ Views.projects = {
     const devOptions = assignableDevs.map(d=>`<option value="${d.id}" ${editing && editing.developerId===d.id?'selected':''}>${escapeHtml(d.name)}${d.active===false?' (Inactive)':''}${d.role==='admin'?' (Admin)':''}</option>`).join('');
     const leadOptions = leaders.map(d=>`<option value="${d.id}" ${editing && editing.leadId===d.id?'selected':''}>${escapeHtml(d.name)}</option>`).join('');
     // Project IDs follow the studio format: ARGN00231, ARGN00232, …
-    const nextId = 'ARGN' + String(Math.max(0, ...App.projects.map(p=>parseInt(String(p.id).replace(/\D/g,''),10)||0)) + 1).padStart(5,'0');
+    const nextId = this.nextId();
 
     const html = `
       <div class="modal-header">
@@ -227,7 +244,7 @@ Views.projects = {
       </div>
       <div class="modal-body">
         <div class="form-grid">
-          <div class="field"><label>Project ID</label><div class="readonly-id">${editing ? editing.id : nextId + '  (assigned on save)'}</div></div>
+          <div class="field"><label>Project ID</label><div class="readonly-id">${!editing ? nextId + '  (assigned on save)' : editing.approved ? editing.id : 'Created on approval'}</div></div>
           <div class="field" id="field-name">
             <label for="pf-name">Game Name <span class="req-star">*</span></label>
             <div class="input-ico-wrap">${ICONS.gamepad}<input type="text" id="pf-name" value="${editing ? escapeHtml(editing.name) : ''}" placeholder="e.g. Bubble Shooter" maxlength="80" autocomplete="off" /></div>
@@ -335,6 +352,56 @@ Views.projects = {
     setTimeout(()=>{ const el = document.getElementById('pf-name'); if(el) el.focus(); }, 30);
   },
 
+  // Leaders & developers: name + start date only. Always for themselves, approved by an admin.
+  openRequest(){
+    openModalShell(`
+      <div class="modal-header">
+        <div><h2>Request Project</h2><p>An admin approves it. The project ID is created then.</p></div>
+        <button class="modal-close" aria-label="Close">${ICONS.x}</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field span-2" id="field-name">
+            <label for="rq-name">Game Name <span class="req-star">*</span></label>
+            <div class="input-ico-wrap">${ICONS.gamepad}<input type="text" id="rq-name" placeholder="e.g. Bubble Shooter" maxlength="80" autocomplete="off" /></div>
+            <p class="error-text"></p>
+          </div>
+          <div class="field" id="field-start">
+            <label>Start Date <span class="req-star">*</span></label>
+            ${dpField('dpw-start', 'rq-start', '', ICONS.cal)}
+            <p class="error-text"></p>
+          </div>
+          <div class="field"><label>Developer</label><div class="readonly-id">${escapeHtml(App.me.name)}</div></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="rq-cancel">Cancel</button>
+        <button class="btn btn-primary" id="rq-send">Send Request</button>
+      </div>`, { form: true });
+    DP.attach('dpw-start', { hiddenId: 'rq-start', placeholder: 'Select date' });
+    const nameEl = document.getElementById('rq-name'), startEl = document.getElementById('rq-start'), btn = document.getElementById('rq-send');
+    document.getElementById('rq-cancel').addEventListener('click', closeModal);
+    nameEl.addEventListener('input', ()=>setFieldError('field-name', ''));
+    startEl.addEventListener('change', ()=>setFieldError('field-start', ''));
+    btn.addEventListener('click', async ()=>{
+      const name = nameEl.value.trim(), startDate = startEl.value;
+      setFieldError('field-name', name.length < 2 ? 'Enter a game name (at least 2 characters).' : '');
+      setFieldError('field-start', startDate ? '' : 'Select the start date.');
+      if(name.length < 2 || !startDate) return;
+      btn.disabled = true;
+      try{
+        App.projects.push(await apiRequestProject({ name, startDate }));
+        closeModal();
+        this.refreshScreen();
+        toast('success', ICONS.check, `Request sent for “${name}”.`);
+      }catch(err){
+        btn.disabled = false;
+        toast('danger', ICONS.warn, `Couldn't send — ${err.message || 'try again.'}`);
+      }
+    });
+    setTimeout(()=>nameEl.focus(), 30);
+  },
+
   async save(projectId, nextId){
     const name = document.getElementById('pf-name').value.trim();
     const status = document.getElementById('pf-status').value;
@@ -371,12 +438,12 @@ Views.projects = {
         Object.assign(getProject(projectId), fields);
         toast('success', ICONS.check, `Saved “${name}”.`);
       } else {
-        const p = await apiInsertProject(Object.assign({ id: nextId, createdAt: new Date().toISOString() }, fields));
+        const p = await this.insertWithFreeId(nextId, fields);
         App.projects.push(p);
         toast('success', ICONS.check, `Added ${p.id} — “${name}”.`);
       }
       closeModal();
-      this.renderTable();
+      this.refreshScreen();
     }catch(err){
       toast('danger', ICONS.warn, `Couldn't save — ${err.message || 'try again.'}`);
     }finally{
@@ -384,19 +451,64 @@ Views.projects = {
     }
   },
 
+  nextId(){
+    return 'ARGN' + String(Math.max(0, ...App.projects.filter(p=>p.approved).map(p=>parseInt(String(p.id).replace(/\D/g,''),10)||0)) + 1).padStart(5,'0');
+  },
+
+  // Several people can add at once: if someone took this ID meanwhile, reload and use the next one.
+  async insertWithFreeId(id, fields){
+    for(let tries = 0; ; tries++){
+      try{
+        return await apiInsertProject(Object.assign({ id, createdAt: new Date().toISOString() }, fields));
+      }catch(err){
+        if(!isDuplicateKeyError(err) || tries >= 3) throw err;
+        await refreshProjects();
+        id = this.nextId();
+      }
+    }
+  },
+
+  // redraw whichever section the dialog was opened from, plus the nav badge
+  refreshScreen(){
+    renderNav();
+    const view = Views[App.section];
+    if(!view) return;
+    const box = document.querySelector('#pj-table .table-scroll');
+    const top = box ? box.scrollTop : 0;
+    view.render(document.getElementById('main')).then(()=>{
+      const again = document.querySelector('#pj-table .table-scroll');
+      if(again) again.scrollTop = top;
+    });
+  },
+
+  async approve(id, btn){
+    const p = getProject(id);
+    if(!p || !App.isAdmin) return;
+    if(btn) btn.disabled = true;
+    try{
+      Object.assign(p, await apiUpdateProject(id, { approved: true })); // now has its real ID
+      closeModal();
+      this.refreshScreen();
+      toast('success', ICONS.check, `Approved “${p.name}” as ${p.id}.`);
+    }catch(err){
+      if(btn) btn.disabled = false;
+      toast('danger', ICONS.warn, `Couldn't approve — ${err.message || 'try again.'}`);
+    }
+  },
+
   confirmDelete(id){
     const p = getProject(id);
     if(!p) return;
     confirmModal({
-      title: 'Delete Project?', danger: true, confirmLabel: 'Delete Project',
-      message: `“${escapeHtml(p.name)}” (${p.id}) will be permanently removed. This can't be undone.`,
+      title: p.approved ? 'Delete Project?' : 'Reject Project?', danger: true, confirmLabel: p.approved ? 'Delete Project' : 'Reject & Remove',
+      message: `“${escapeHtml(p.name)}”${p.approved ? ` (${p.id})` : ''} will be permanently removed. This can't be undone.`,
       onConfirm: async ()=>{
         try{
           await apiDeleteProject(id);
           App.projects = App.projects.filter(x=>x.id!==id);
           closeModal();
-          this.renderTable();
-          toast('success', ICONS.check, `Deleted ${p.id}.`);
+          this.refreshScreen();
+          toast('success', ICONS.check, p.approved ? `Deleted ${p.id}.` : `Rejected “${p.name}”.`);
         }catch(err){
           toast('danger', ICONS.warn, `Couldn't delete — ${err.message || 'try again.'}`);
         }
