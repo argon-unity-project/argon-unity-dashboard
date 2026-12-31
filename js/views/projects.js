@@ -10,10 +10,10 @@ function daysChip(p){
   if(pd.upcoming) return '<span class="days-chip upcoming" title="Starts in the future">Upcoming</span>';
   const hol = p.holidays ? ` · −${p.holidays} holiday${p.holidays===1?'':'s'}` : '';
   if(pd.running && !['in_progress','testing'].includes(p.status))
-    return `<span class="days-chip paused" title="Not active · working days since start (Mon–Sat${hol})">${daysLabel(pd.days)}</span>`;
+    return `<span class="days-chip paused" title="Not active · working days since start (${OFF_DAYS_NOTE}${hol})">${daysLabel(pd.days)}</span>`;
   return pd.running
-    ? `<span class="days-chip running" title="Working days so far (Mon–Sat${hol})"><span class="live-dot"></span>${daysLabel(pd.days)}</span>`
-    : `<span class="days-chip done" title="Working days taken (Mon–Sat${hol})">${daysLabel(pd.days)}</span>`;
+    ? `<span class="days-chip running" title="Working days so far (${OFF_DAYS_NOTE}${hol})"><span class="live-dot"></span>${daysLabel(pd.days)}</span>`
+    : `<span class="days-chip done" title="Working days taken (${OFF_DAYS_NOTE}${hol})">${daysLabel(pd.days)}</span>`;
 }
 
 Views.projects = {
@@ -164,7 +164,7 @@ Views.projects = {
     const lead = getDeveloper(p.leadId);
     const adder = getDeveloper(p.createdBy);
     const pd = projectDays(p);
-    const daysSub = pd ? `Mon–Sat${p.holidays ? ` · −${p.holidays} holiday${p.holidays===1?'':'s'}` : ''}${pd.running ? ' · so far' : ''}` : '';
+    const daysSub = pd ? `${OFF_DAYS_NOTE}${p.holidays ? ` · −${p.holidays} holiday${p.holidays===1?'':'s'}` : ''}${pd.running ? ' · so far' : ''}` : '';
     const html = `
       <div class="modal-header">
         <div class="detail-hero">
@@ -324,7 +324,7 @@ Views.projects = {
       hintEl.innerHTML = days === null
         ? (e2 ? `<span class="workdays-chip danger">${ICONS.warn}<span>End date must be on or after the start date.</span></span>`
               : `<span class="dp-summary-note">Starts in the future.</span>`)
-        : `<span class="workdays-chip">${ICONS.clock}<span>${days} working day${days===1?'':'s'}${e2 ? '' : ' so far'}</span></span><span class="dp-summary-note">Mon–Sat${hol ? ` − ${hol} holiday${hol===1?'':'s'}` : ''}</span>`;
+        : `<span class="workdays-chip">${ICONS.clock}<span>${days} working day${days===1?'':'s'}${e2 ? '' : ' so far'}</span></span><span class="dp-summary-note">${OFF_DAYS_NOTE}${hol ? ` − ${hol} holiday${hol===1?'':'s'}` : ''}</span>`;
     };
     const holEl = document.getElementById('pf-hol');
     holEl.addEventListener('input', ()=>{ setFieldError('field-hol',''); updateHint(); });

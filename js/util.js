@@ -19,11 +19,15 @@ function initialsOf(name){
 
 // ---------- dates & working-day calculation ----------
 
-// Off day: Sunday only. Saturday is a working day — Saturday offs and other
-// holidays go in each project's own holiday count, which is deducted separately.
+// Off days: every Sunday, plus the 1st and 3rd Saturday of each month.
+// Other holidays go in each project's own holiday count, deducted separately.
 function isOffDay(date){
-  return date.getDay() === 0;
+  const dow = date.getDay();
+  if(dow === 0) return true;
+  const nth = Math.ceil(date.getDate() / 7); // which one of the month: 1st, 2nd, 3rd…
+  return dow === 6 && (nth === 1 || nth === 3);
 }
+const OFF_DAYS_NOTE = 'Excl. Sun, 1st &amp; 3rd Sat';
 function parseDateOnly(str){
   if(!str) return null;
   const d = new Date(String(str).slice(0,10) + 'T00:00:00');
@@ -44,7 +48,7 @@ function addDaysIso(iso, n){
   d.setDate(d.getDate() + n);
   return isoOfDate(d);
 }
-// Mon–Sat between two dates (inclusive), minus `holidays`. null if the range is invalid.
+// Working days between two dates (inclusive), minus `holidays`. null if the range is invalid.
 function calculateWorkingDays(startStr, endStr, holidays){
   const start = parseDateOnly(startStr);
   const end = parseDateOnly(endStr);
