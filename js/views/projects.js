@@ -8,12 +8,36 @@ function daysChip(p){
   const pd = projectDays(p);
   if(!pd) return '<span class="days-chip none">—</span>';
   if(pd.upcoming) return '<span class="days-chip upcoming" title="Starts in the future">Upcoming</span>';
-  const hol = p.holidays ? ` · −${p.holidays} holiday${p.holidays===1?'':'s'}` : '';
+  const note = OFF_DAYS_NOTE + dayLogNote(p);
   if(pd.running && !['in_progress','testing'].includes(p.status))
-    return `<span class="days-chip paused" title="Not active · working days since start (${OFF_DAYS_NOTE}${hol})">${daysLabel(pd.days)}</span>`;
+    return `<span class="days-chip paused" title="Not active · working days since start (${note})">${daysLabel(pd.days)}</span>`;
   return pd.running
-    ? `<span class="days-chip running" title="Working days so far (${OFF_DAYS_NOTE}${hol})"><span class="live-dot"></span>${daysLabel(pd.days)}</span>`
-    : `<span class="days-chip done" title="Working days taken (${OFF_DAYS_NOTE}${hol})">${daysLabel(pd.days)}</span>`;
+    ? `<span class="days-chip running" title="Working days so far (${note})"><span class="live-dot"></span>${daysLabel(pd.days)}</span>`
+    : `<span class="days-chip done" title="Working days taken (${note})">${daysLabel(pd.days)}</span>`;
+}
+
+// ---------- work days: one small button per date ----------
+// The colour says how much of the day was off: none = plain, half = orange, whole = red.
+// Each click moves on: working day → half leave → full leave → back to normal;
+// an off day (Sunday…) → half worked → worked → off again.
+function dayLabel(date, worked){
+  const text = isOffDay(date)
+    ? { 0: 'Off day', 0.5: 'Worked half day', 1: 'Worked' }[worked]
+    : { 0: 'Leave', 0.5: 'Half leave', 1: 'Worked' }[worked];
+  return `${DOW_SHORT[date.getDay()]}, ${date.getDate()} ${MONTH_SHORT[date.getMonth()]} · ${text}`;
+}
+// full month name, then its dates across the whole width (two weeks per line)
+function dayGridHtml(startIso, endIso, dayLog, editable){
+  const months = [];
+  eachDay(startIso, endIso).forEach(d => {
+    const key = isoOfDate(d).slice(0, 7);
+    if(!months.length || months[months.length - 1].key !== key) months.push({ key, name: MONTH_FULL[d.getMonth()], days: '' });
+    const worked = dayWorked(d, dayLog), label = dayLabel(d, worked);
+    const attrs = `class="day-btn${isOffDay(d) ? ' weekly-off' : ''}" data-day="${isoOfDate(d)}" data-worked="${worked}" title="${label}" aria-label="${label}"`;
+    const text = `<small>${DOW_SHORT[d.getDay()]}</small><span>${d.getDate()}</span>`;
+    months[months.length - 1].days += editable ? `<button type="button" ${attrs}>${text}</button>` : `<span ${attrs}>${text}</span>`;
+  });
+  return months.map(m => `<div class="day-month">${m.name}</div><div class="day-dates">${m.days}</div>`).join('');
 }
 
 Views.projects = {
@@ -164,7 +188,7 @@ Views.projects = {
     const lead = getDeveloper(p.leadId);
     const adder = getDeveloper(p.createdBy);
     const pd = projectDays(p);
-    const daysSub = pd ? `${OFF_DAYS_NOTE}${p.holidays ? ` · −${p.holidays} holiday${p.holidays===1?'':'s'}` : ''}${pd.running ? ' · so far' : ''}` : '';
+    const daysSub = pd ? (!pd.upcoming && dayLogNote(p).slice(3)) || OFF_DAYS_NOTE : '';
     const html = `
       <div class="modal-header">
         <div class="detail-hero">
@@ -196,6 +220,8 @@ Views.projects = {
               value: pd ? `${pd.days} working day${pd.days===1?'':'s'}` : '',
               emptyText: 'Set a start date', sub: daysSub })}
           </div>
+          ${pd && !pd.upcoming ? `<div class="field span-2 day-field"><label>Work Days</label>
+            <div class="day-grid">${dayGridHtml(p.startDate, p.endDate || todayIso(), p.dayLog, false)}</div></div>` : ''}
           ${detailCard({ span2: true, icon: ICONS.note, label: 'Remarks',
             html: p.remarks ? escapeHtml(p.remarks).replace(/\n/g,'<br>') : '', value: p.remarks || '', emptyText: 'No remarks' })}
         </div>
@@ -280,17 +306,9 @@ Views.projects = {
               <p class="error-text"></p>
             </div>
           </div>
-          <div class="field span-2 hol-field" id="field-hol">
-            <label for="pf-hol">Holidays <span class="opt-tag">Deducted from working days</span></label>
-            <div class="hol-row">
-              <div class="hol-stepper">
-                <button type="button" class="hol-step" data-step="-1" aria-label="One less holiday">−</button>
-                <input type="number" id="pf-hol" min="0" max="365" step="1" inputmode="numeric" value="${editing ? (editing.holidays || 0) : 0}" />
-                <button type="button" class="hol-step" data-step="1" aria-label="One more holiday">+</button>
-              </div>
-              <div id="pf-workdays-hint" class="dp-summary"></div>
-            </div>
-            <p class="error-text"></p>
+          <div class="field span-2 day-field">
+            <label>Work Days <span class="opt-tag">Click a date to mark leave</span></label>
+            <div class="day-grid" id="pf-days"></div>
           </div>
           <div class="field span-2">
             <label for="pf-remarks">Remarks <span class="opt-tag">Optional</span></label>
@@ -314,26 +332,30 @@ Views.projects = {
     DP.attach('dpw-start', Object.assign({ hiddenId:'pf-start', placeholder:'Select date' }, rangeCfg));
     DP.attach('dpw-end', Object.assign({ hiddenId:'pf-end', placeholder:'Select date', getMin: ()=>document.getElementById('pf-start').value }, rangeCfg));
 
-    const updateHint = ()=>{
+    // work on a copy: nothing is stored until Save
+    this.draftDayLog = Object.assign({}, editing ? editing.dayLog : {});
+    const grid = document.getElementById('pf-days');
+    const drawDays = ()=>{
       const s = document.getElementById('pf-start').value;
-      const e2 = document.getElementById('pf-end').value;
-      const hol = Math.max(0, parseInt(document.getElementById('pf-hol').value, 10) || 0);
-      const hintEl = document.getElementById('pf-workdays-hint');
-      if(!s){ hintEl.innerHTML = `<span class="dp-summary-note">Set a start date to see working days.</span>`; return; }
-      const days = calculateWorkingDays(s, e2 || todayIso(), hol);
-      hintEl.innerHTML = days === null
-        ? (e2 ? `<span class="workdays-chip danger">${ICONS.warn}<span>End date must be on or after the start date.</span></span>`
-              : `<span class="dp-summary-note">Starts in the future.</span>`)
-        : `<span class="workdays-chip">${ICONS.clock}<span>${days} working day${days===1?'':'s'}${e2 ? '' : ' so far'}</span></span><span class="dp-summary-note">${OFF_DAYS_NOTE}${hol ? ` − ${hol} holiday${hol===1?'':'s'}` : ''}</span>`;
+      const e2 = document.getElementById('pf-end').value || todayIso(); // still running: up to today
+      grid.innerHTML = !s ? '<span class="dp-summary-note">Set a start date to see the days.</span>'
+        : e2 < s ? '<span class="dp-summary-note">Starts in the future.</span>'
+        : dayGridHtml(s, e2, this.draftDayLog, true);
+      grid.scrollTop = grid.scrollHeight; // long projects: latest days first in view
     };
-    const holEl = document.getElementById('pf-hol');
-    holEl.addEventListener('input', ()=>{ setFieldError('field-hol',''); updateHint(); });
-    document.querySelectorAll('.hol-step').forEach(b => b.addEventListener('click', ()=>{
-      const v = Math.max(0, Math.min(365, (parseInt(holEl.value, 10) || 0) + Number(b.dataset.step)));
-      holEl.value = v;
-      setFieldError('field-hol','');
-      updateHint();
-    }));
+    grid.addEventListener('click', e => {
+      const btn = e.target.closest('[data-day]');
+      if(!btn) return;
+      const iso = btn.dataset.day, date = parseDateOnly(iso), normal = isOffDay(date) ? 0 : 1;
+      const now = dayWorked(date, this.draftDayLog);
+      const next = now === 0.5 ? 1 - normal : now === normal ? 0.5 : normal;
+      if(next === normal) delete this.draftDayLog[iso];
+      else this.draftDayLog[iso] = next;
+      // change the same button in place so the fill animates
+      btn.dataset.worked = next;
+      btn.title = dayLabel(date, next);
+      btn.setAttribute('aria-label', btn.title);
+    });
     document.getElementById('pf-start').addEventListener('change', ()=>{
       const s = document.getElementById('pf-start').value;
       const endHidden = document.getElementById('pf-end');
@@ -342,10 +364,10 @@ Views.projects = {
         DP.refreshTrigger(document.querySelector('#dpw-end .dp-input'), '', 'Select date');
       }
       setFieldError('field-start',''); setFieldError('field-end','');
-      updateHint();
+      drawDays();
     });
-    document.getElementById('pf-end').addEventListener('change', ()=>{ setFieldError('field-start',''); setFieldError('field-end',''); updateHint(); });
-    updateHint();
+    document.getElementById('pf-end').addEventListener('change', ()=>{ setFieldError('field-start',''); setFieldError('field-end',''); drawDays(); });
+    drawDays();
     document.getElementById('pf-name').addEventListener('input', ()=>{
       if(document.getElementById('pf-name').value.trim()) setFieldError('field-name','');
     });
@@ -410,16 +432,12 @@ Views.projects = {
     const startDate = document.getElementById('pf-start').value || null;
     const endDate = document.getElementById('pf-end').value || null;
     const remarks = document.getElementById('pf-remarks').value.trim();
-    const holRaw = document.getElementById('pf-hol').value.trim();
-    const holidays = holRaw === '' ? 0 : Number(holRaw);
+    // keep only marks inside the project's dates
+    const dayLog = {};
+    Object.keys(this.draftDayLog).forEach(k => {
+      if(startDate && k >= startDate && k <= (endDate || todayIso())) dayLog[k] = this.draftDayLog[k];
+    });
     let valid = true;
-    if(!Number.isInteger(holidays) || holidays < 0 || holidays > 365){
-      setFieldError('field-hol', 'Enter a whole number from 0 to 365.'); valid = false;
-    } else if(startDate && endDate && holidays > 0){
-      const raw = calculateWorkingDays(startDate, endDate || todayIso(), 0);
-      if(raw !== null && holidays > raw){ setFieldError('field-hol', `Can't be more than the ${raw} working days in this range.`); valid = false; }
-      else setFieldError('field-hol', '');
-    } else setFieldError('field-hol', '');
     if(!name){ setFieldError('field-name', 'Enter a game name.'); valid = false; }
     else if(name.length < 2){ setFieldError('field-name', 'Game name must be at least 2 characters.'); valid = false; }
     else setFieldError('field-name', '');
@@ -431,7 +449,7 @@ Views.projects = {
     const btn = document.getElementById('pf-save');
     btn.disabled = true;
     try{
-      const fields = { name, status, developerId, startDate, endDate, remarks, holidays };
+      const fields = { name, status, developerId, startDate, endDate, remarks, dayLog };
       if(App.isAdmin) fields.leadId = leadSel.value || null;
       if(projectId){
         await apiUpdateProject(projectId, fields);

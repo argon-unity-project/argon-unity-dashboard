@@ -1,6 +1,6 @@
 // ============================================================
 // VIEW: Overview — one screen: counts, live projects, team load,
-// completed by month. Days are working days (see isOffDay, minus holidays).
+// completed by month. Days are working days (see isOffDay and dayLog).
 // ============================================================
 window.Views = window.Views || {};
 

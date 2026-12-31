@@ -17,7 +17,7 @@ function rowToProject(row){
     id: row.id, name: row.name, developerId: row.developer_id, createdAt: row.created_at,
     startDate: row.start_date || null, endDate: row.end_date || null, remarks: row.remarks || '',
     status: row.status || 'in_progress', leadId: row.lead_id || null,
-    holidays: Math.max(0, parseInt(row.holidays, 10) || 0),
+    dayLog: cleanDayLog(row.day_log),
     approved: row.approved !== false, createdBy: row.created_by || null
   };
 }
@@ -154,28 +154,28 @@ async function apiLoadProjects(){
   if(error) throw error;
   return data.map(rowToProject);
 }
-// projects.holidays is added by supabase-project-approval.sql. Until that runs,
-// saves still work (holidays is dropped) unless a non-zero holiday count was entered.
-function isMissingHolidaysColumn(err){
-  return !!err && (err.code === 'PGRST204' || err.code === '42703') && /holidays/i.test(err.message || '');
+// projects.day_log is added by supabase-project-day-log.sql. Until that runs,
+// saves still work (day_log is dropped) unless leave or half days were marked.
+function isMissingDayLogColumn(err){
+  return !!err && (err.code === 'PGRST204' || err.code === '42703') && /day_log/i.test(err.message || '');
 }
-const HOLIDAYS_SQL_HINT = 'Holidays column missing — run supabase-project-approval.sql in the Supabase SQL editor.';
-async function withHolidaysFallback(row, run){
+async function withDayLogFallback(row, run){
   let res = await run(row);
-  if(res.error && 'holidays' in row && isMissingHolidaysColumn(res.error)){
-    if(row.holidays > 0) throw new Error(HOLIDAYS_SQL_HINT);
-    const rest = Object.assign({}, row); delete rest.holidays;
+  if(res.error && 'day_log' in row && isMissingDayLogColumn(res.error)){
+    if(Object.keys(row.day_log).length)
+      throw new Error('leave and half days are not switched on yet. Run supabase-project-day-log.sql in the Supabase SQL editor.');
+    const rest = Object.assign({}, row); delete rest.day_log;
     res = await run(rest);
   }
   if(res.error) throw res.error;
   return res.data;
 }
 async function apiInsertProject(p){
-  const data = await withHolidaysFallback({
+  const data = await withDayLogFallback({
     id: p.id, name: p.name, developer_id: p.developerId, created_at: p.createdAt,
     start_date: p.startDate, end_date: p.endDate, remarks: p.remarks || '',
     status: p.status || 'in_progress', lead_id: p.leadId || null,
-    holidays: Math.max(0, parseInt(p.holidays, 10) || 0)
+    day_log: p.dayLog || {}
   }, row => sb.from('projects').insert(row).select().single());
   return rowToProject(data);
 }
@@ -198,9 +198,9 @@ async function apiUpdateProject(id, fields){
   if('remarks' in fields) patch.remarks = fields.remarks || '';
   if('status' in fields) patch.status = fields.status;
   if('leadId' in fields) patch.lead_id = fields.leadId;
-  if('holidays' in fields) patch.holidays = Math.max(0, parseInt(fields.holidays, 10) || 0);
+  if('dayLog' in fields) patch.day_log = fields.dayLog || {};
   if('approved' in fields) patch.approved = fields.approved === true;
-  const rows = await withHolidaysFallback(patch, row => sb.from('projects').update(row).eq('id', id).select());
+  const rows = await withDayLogFallback(patch, row => sb.from('projects').update(row).eq('id', id).select());
   // the database silently skips rows you may not change — don't report that as saved
   if(!rows || !rows.length) throw new Error('it was changed or removed meanwhile. Reload the page to see its latest state.');
   return rowToProject(rows[0]);

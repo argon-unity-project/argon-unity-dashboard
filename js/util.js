@@ -20,7 +20,7 @@ function initialsOf(name){
 // ---------- dates & working-day calculation ----------
 
 // Off days: every Sunday, plus the 1st and 3rd Saturday of each month.
-// Other holidays go in each project's own holiday count, deducted separately.
+// Leave, half days and work on an off day are marked per project (see dayLog).
 function isOffDay(date){
   const dow = date.getDay();
   if(dow === 0) return true;
@@ -48,18 +48,38 @@ function addDaysIso(iso, n){
   d.setDate(d.getDate() + n);
   return isoOfDate(d);
 }
-// Working days between two dates (inclusive), minus `holidays`. null if the range is invalid.
-function calculateWorkingDays(startStr, endStr, holidays){
+// dayLog: only the dates that differ from the calendar → part of the day worked.
+//   { '2026-12-17': 0.5 (half day), '2026-12-23': 0 (leave), '2026-12-27': 1 (worked on an off day) }
+function cleanDayLog(raw){
+  const log = {};
+  if(raw && typeof raw === 'object') Object.keys(raw).forEach(k => {
+    if(/^\d{4}-\d{2}-\d{2}$/.test(k) && [0, 0.5, 1].includes(raw[k])) log[k] = raw[k];
+  });
+  return log;
+}
+function dayWorked(date, dayLog){
+  const iso = isoOfDate(date);
+  if(dayLog && iso in dayLog) return dayLog[iso];
+  return isOffDay(date) ? 0 : 1;
+}
+function eachDay(startStr, endStr){
+  const days = [], end = parseDateOnly(endStr);
+  for(const d = parseDateOnly(startStr); d && end && d <= end; d.setDate(d.getDate() + 1)) days.push(new Date(d));
+  return days;
+}
+// Working days between two dates (inclusive), with leave / half / extra days applied.
+// Can end in .5. null if the range is invalid.
+function calculateWorkingDays(startStr, endStr, dayLog){
   const start = parseDateOnly(startStr);
   const end = parseDateOnly(endStr);
   if(!start || !end || end < start) return null;
-  let count = 0;
-  const cur = new Date(start);
-  while(cur <= end){
-    if(!isOffDay(cur)) count++;
-    cur.setDate(cur.getDate() + 1);
-  }
-  return Math.max(0, count - Math.max(0, parseInt(holidays, 10) || 0));
+  return eachDay(startStr, endStr).reduce((sum, d) => sum + dayWorked(d, dayLog), 0);
+}
+// " · 1.5 leave" for a project, or ''
+function dayLogNote(p){
+  const leave = eachDay(p.startDate, p.endDate || todayIso())
+    .reduce((sum, d) => sum + (isOffDay(d) ? 0 : 1 - dayWorked(d, p.dayLog)), 0);
+  return leave ? ` · ${leave} leave` : '';
 }
 // Working days a project took (has an end date) or has run so far (no end date → counted to today).
 // → { days, running } or null when there's no start date.
@@ -68,7 +88,7 @@ function projectDays(p){
   const running = !p.endDate;
   const end = p.endDate || todayIso();
   if(running && end < String(p.startDate).slice(0,10)) return { days: 0, running, upcoming: true };
-  const days = calculateWorkingDays(p.startDate, end, p.holidays);
+  const days = calculateWorkingDays(p.startDate, end, p.dayLog);
   return days === null ? null : { days, running };
 }
 function daysLabel(n){ return `${n} day${n===1?'':'s'}`; }
